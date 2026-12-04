@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ENMITY.EXE — Owner Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cinzel+Decorative:wght@700;900&family=Crimson+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    [hidden] { display: none !important; }
+    .owner { max-width: 1180px; margin: 0 auto; padding: 34px 20px 60px; position: relative; z-index: 1; }
+    .owner-head { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-bottom: 8px; }
+    .owner-head .wordmark { font-size: 58px; }
+    .owner-tag { font-family: var(--f-mono); font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: var(--dim); padding-bottom: 12px; }
+    .owner-tag b { color: var(--rot-hi); font-weight: 400; }
+    .staff-row td:first-child { display: flex; align-items: center; gap: 10px; }
+    .keystate { font-size: 13.5px; color: var(--dim); }
+    .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .acts .btn { white-space: nowrap; }
+    .add-staff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.6fr) 130px auto; gap: 10px; align-items: end; }
+    .preview-ava { display: flex; align-items: center; gap: 10px; }
+    .note { font-size: 14px; color: var(--dim); margin: 10px 0 0; }
+    @media (max-width: 900px) { .add-staff { grid-template-columns: minmax(0, 1fr); } .owner-head .wordmark { font-size: 42px; } }
+  </style>
+</head>
+<body>
+  <div class="fog" aria-hidden="true"></div>
+  <div class="owner">
+    <div class="owner-head">
+      <h1 class="wordmark">ENMITY<span class="exe">.exe</span></h1>
+      <div class="owner-tag">owner console · <b>127.0.0.1 only</b></div>
+    </div>
+    <div id="demo"></div>
+
+    <section class="frame card">
+      <div class="ribbon">Staff &amp; access keys</div>
+      <div class="parch" id="list"><div class="loading">Reading the roster…</div></div>
+      <p class="note">A key is the staff member's login. <b>Generate</b> creates a new one and the old key stops working at once — even on devices already logged in. Keys are shown only once: copy and send them privately.</p>
+    </section>
+
+    <section class="frame card">
+      <div class="ribbon" id="ftitle">Add staff member</div>
+      <form class="add-staff" id="form" autocomplete="off">
+        <label class="field">Name<input class="input" name="username" required maxlength="40" placeholder="Shown in the panel"></label>
+        <label class="field">Discord ID (optional)<input class="input" name="discord_id" inputmode="numeric" placeholder="Leave empty for now"></label>
+        <label class="field">Avatar image link (optional)<input class="input" name="avatar_url" type="url" placeholder="https://…/avatar.png"></label>
+        <label class="field">Rank<select class="input" name="rank"><option value="helper">Helper</option><option value="mod" selected>Moderator</option><option value="admin">Admin</option></select></label>
+        <div style="display:flex;gap:6px"><button class="btn primary" type="submit" id="fsave">Add</button><button class="btn ghost" type="button" id="fcancel" hidden>Cancel</button></div>
+      </form>
+      <p class="note">The Discord ID will link this person to server events once the bot is online. In Discord: Settings → Advanced → Developer Mode, then right-click the user → Copy User ID.</p>
+    </section>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+
+<script>
+(() => {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const RANK = { helper: 'Helper', mod: 'Moderator', admin: 'Admin' };
+const ago = (ts) => { if (!ts) return 'never'; const m = Math.round((Date.now() - new Date(ts)) / 6e4);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+let staff = [], editing = null;
+
+async function call(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Owner': '1' }, body: JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+function toast(msg, tone = '') {
+  const el = document.createElement('div'); el.className = `toast ${tone}`; el.textContent = msg;
+  $('#toasts').appendChild(el); setTimeout(() => el.remove(), 4200);
+}
+function ava(url, name, s = 36) {
+  const init = esc((String(name || '?')[0] || '?').toUpperCase());
+  return url ? `<img class="ava" style="--s:${s}px" src="${esc(url)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML='<span class=&quot;ava ava-fb&quot; style=&quot;--s:${s}px&quot;>${init}</span>'">`
+             : `<span class="ava ava-fb" style="--s:${s}px">${init}</span>`;
+}
+function modal(html) {
+  const ov = document.createElement('div'); ov.className = 'overlay';
+  ov.innerHTML = `<div class="frame modal" role="dialog" aria-modal="true"><button class="modal-close" aria-label="Close">×</button><div class="m-body">${html}</div></div>`;
+  const close = () => ov.remove();
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.classList.contains('modal-close')) close(); });
+  document.body.appendChild(ov); return { body: $('.m-body', ov), close };
+}
+
+async function load() {
+  try {
+    const d = await call('/api/staff'); staff = d.staff;
+    $('#demo').innerHTML = d.demo ? '<div class="demo-banner">Preview mode: owner/.env not found — nothing is saved and keys generated here do not work on the real panel.</div>' : '';
+    if (!staff.length) { $('#list').innerHTML = '<div class="empty">No staff yet. Add someone below.</div>'; return; }
+    $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Member</th><th>Rank</th><th>Discord ID</th><th>Login key</th><th></th></tr></thead><tbody>
+      ${staff.map((m, i) => `<tr class="staff-row"><td>${ava(m.avatar_url, m.username)}<b>${esc(m.username)}</b></td><td>${esc(RANK[m.rank] || m.rank)}</td>
+      <td class="mono" style="font-size:13px">${m.discord_id.startsWith('local-') ? '<span class="muted">not linked</span>' : esc(m.discord_id)}</td>
+      <td>${m.key ? `<span class="badge good">Active</span> <span class="keystate">issued ${esc(ago(m.key.created_at))} · last login ${esc(ago(m.key.last_used_at))}</span>` : '<span class="badge warn">No key</span>'}</td>
+      <td><div class="acts"><button class="btn small primary" data-gen="${i}">${m.key ? 'New key' : 'Generate key'}</button>
+        ${m.key ? `<button class="btn small" data-rev="${i}">Revoke key</button>` : ''}
+        <button class="btn small" data-edit="${i}">Edit</button><button class="btn small danger" data-del="${i}">Remove</button></div></td></tr>`).join('')}</tbody></table></div>`;
+  } catch (e) { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+$('#list').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const m = staff[b.dataset.gen ?? b.dataset.rev ?? b.dataset.edit ?? b.dataset.del];
+  if (!m) return;
+  if (b.dataset.gen !== undefined) {
+    if (m.key && !confirm(`Generate a new key for ${m.username}? Their current key stops working now.`)) return;
+    try {
+      const { key } = await call('/api/key/issue', { discord_id: m.discord_id });
+      const { body } = modal(`<div class="ribbon">Login key · ${esc(m.username)}</div>
+        <p>Send this key to <b>${esc(m.username)}</b> privately. It is their login for the panel until you generate a new one or revoke it. <b>It will not be shown again.</b></p>
+        <div class="keybox">${esc(key)}</div><p style="text-align:center"><button class="btn primary" id="kc">Copy key</button></p>`);
+      $('#kc', body).addEventListener('click', async () => { await navigator.clipboard?.writeText(key); toast('Key copied.', 'good'); });
+      load();
+    } catch (err) { toast(err.message, 'bad'); }
+  } else if (b.dataset.rev !== undefined) {
+    if (!confirm(`Revoke ${m.username}'s key? They are logged out of the panel immediately.`)) return;
+    try { await call('/api/key/revoke', { discord_id: m.discord_id }); toast('Key revoked.', 'warn'); load(); } catch (err) { toast(err.message, 'bad'); }
+  } else if (b.dataset.del !== undefined) {
+    if (!confirm(`Remove ${m.username} from the staff? Their key is deleted too.`)) return;
+    try { await call('/api/staff/remove', { discord_id: m.discord_id }); toast('Removed from staff.', 'warn'); load(); } catch (err) { toast(err.message, 'bad'); }
+  } else {
+    editing = m; const f = $('#form');
+    f.username.value = m.username; f.avatar_url.value = m.avatar_url || ''; f.rank.value = m.rank;
+    f.discord_id.value = m.discord_id.startsWith('local-') ? '' : m.discord_id; f.discord_id.disabled = true;
+    $('#ftitle').textContent = `Edit · ${m.username}`; $('#fsave').textContent = 'Save'; $('#fcancel').hidden = false;
+    f.scrollIntoView({ behavior: 'smooth' }); f.username.focus();
+  }
+});
+
+function resetForm() {
+  editing = null; const f = $('#form'); f.reset(); f.discord_id.disabled = false;
+  $('#ftitle').textContent = 'Add staff member'; $('#fsave').textContent = 'Add'; $('#fcancel').hidden = true;
+}
+$('#fcancel').addEventListener('click', resetForm);
+$('#form').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target;
+  try {
+    await call('/api/staff/save', { discord_id: editing ? editing.discord_id : f.discord_id.value.trim(), username: f.username.value.trim(), avatar_url: f.avatar_url.value.trim(), rank: f.rank.value });
+    toast(editing ? 'Saved.' : 'Added. Now generate their key.', 'good'); resetForm(); load();
+  } catch (err) { toast(err.message, 'bad'); }
+});
+load();
+})();
+</script>
+</body>
+</html>
