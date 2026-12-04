@@ -132,6 +132,13 @@ function makeSupa() {
       ok(await sb.from('panel_logins').insert({ kind, mod_id: state.me.id, user_agent: navigator.userAgent.slice(0, 220) }));
     },
     async guidelines() { return ok(await sb.from('guideline_entries').select('id,source,chapter,title,body,keywords,sort').order('sort')); },
+    async cases({ memberId, limit = 100 } = {}) {
+      let q = sb.from('mod_cases').select('*').order('created_at', { ascending: false }).limit(limit);
+      if (memberId) q = q.eq('member_id', memberId);
+      return ok(await q);
+    },
+    async addCase(row) { return ok(await sb.from('mod_cases').insert(row).select().single()); },
+    async overturnCase(id, why) { ok(await sb.rpc('overturn_case', { case_id: id, why })); },
     subscribe(cb) {
       sb.channel('enmity')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'member_events' }, (p) => cb('member_events', p.eventType, p.new))
@@ -183,6 +190,9 @@ function makeDemo() {
     async logins() { await wait(); return [...logins].sort(desc); },
     async recordAccess(kind) { logins.push({ id: seq++, mod_id: me.id, mod_name: me.name, kind, user_agent: navigator.userAgent.slice(0, 220), created_at: iso() }); },
     async guidelines() { return []; },   // the handbook is staff-only: it lives in the database
+    async cases() { await wait(); return []; },
+    addCase: offline,
+    overturnCase: offline,
     subscribe() {},
   };
 }
@@ -298,6 +308,7 @@ function weekChart(rows) {
 // ════════════════ views ════════════════
 const VIEWS = {
   abyss:      { title: 'Overview',     sub: 'The state of the Depths',     fn: vAbyss },
+  cases:      { title: 'Cases',        sub: 'Warns, wipes & strikes',      fn: vCases },
   chronicles: { title: 'Logs',         sub: 'Joins, leaves & actions',     fn: vChronicles },
   souls:      { title: 'Members',      sub: 'Search members & roles',      fn: vSouls },
   oaths:      { title: 'Role Queue',   sub: 'Requests sent to the bot',    fn: vOaths },
@@ -468,6 +479,201 @@ async function vWardens(el) {
   };
   await load();
   return load;
+}
+
+// ════════════════ Cases: the staff log + warn counter (Handbook 2.0) ════════════════
+// The panel does not punish anyone by itself (no bot yet): it tells the mod what
+// the handbook says to apply, records it with proof, and keeps the count.
+const CASE_KINDS = {
+  warn:            { label: 'Warn',            tone: 'warn', min: 1 },
+  provocation:     { label: 'Provocation',     tone: 'warn', min: 1 },
+  wipe:            { label: 'Wipe',            tone: 'bad',  min: 2 },
+  hoster_strike:   { label: 'Hoster strike',   tone: 'info', min: 2 },
+  sentinel_strike: { label: 'Sentinel strike', tone: 'info', min: 2 },
+  instant_ban:     { label: 'Instant ban',     tone: 'bad',  min: 2 },
+  note:            { label: 'Note',            tone: '',     min: 1 },
+};
+const LADDER = ['No warns', 'Warn only', '1h mute', '2h mute', '4h mute', '8h mute', '12h mute', '24h mute', 'Ban (appealable)'];
+const WIPE_STEP = (n) => (n <= 1 ? 'Warning role + warn' : n === 2 ? '2-week quarantine' : 'Enmity host blacklist');
+const STRIKE_STEP = (n) => (n <= 1 ? 'Formal warning' : n === 2 ? 'Role suspended 7–14 days' : 'Role permanently removed');
+const REASONS = {
+  warn: ['Spam / flooding / excessive caps', 'Off-topic disruption', 'Unauthorized advertising', 'Disrespect / mild toxicity', 'AutoMod / filter evasion', 'NSFW (suggestive)', 'NSFW (explicit)',
+    'Targeted harassment', 'Hate speech', 'Confirmed scam', 'Leaking private information', 'Exploit / bug abuse'],
+  provocation: ['Provoking someone into a wipe'],
+  wipe: ['Wiped without a valid reason'],
+  hoster_strike: ['Carry promised and not delivered', 'Kept loot that belonged to someone else', 'Charged for unapproved services', 'Let friends skip the queue'],
+  sentinel_strike: ['Targeted / harassed members with the role', 'Ignored a real request for help (bias)', 'Abused the role for personal benefit', 'Repeated no-shows to real incidents'],
+  instant_ban: ['Illegal content', 'Real-life threat', 'Doxxing', 'Raiding', 'Malware / phishing'],
+  note: [],
+};
+const SERIOUS = /harass|hate|scam|leak|exploit|bug abuse/i;
+const DAY = 864e5;
+
+function memberRecord(cases, now = Date.now()) {
+  const act = cases.filter((c) => c.status === 'active').sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  let warns = 0, prev = null;
+  for (const c of act.filter((x) => x.adds_warn)) {
+    const t = +new Date(c.created_at);
+    if (prev !== null && t - prev >= 30 * DAY) warns = 0;       // 30 clean days in a row → reset
+    warns += 1; prev = t;
+  }
+  let resetAt = prev !== null ? prev + 30 * DAY : null;
+  if (resetAt && now >= resetAt) { warns = 0; resetAt = null; }
+  const n = (k) => act.filter((c) => c.kind === k).length;
+  return { warns, resetAt, wipes: n('wipe'), hoster: n('hoster_strike'), sentinel: n('sentinel_strike'), banned: n('instant_ban') > 0, total: cases.length };
+}
+
+// what the handbook says the new case means, given the member's record
+function casePlan(kind, rec, ledToWipe) {
+  const nextWarn = Math.min(rec.warns + 1, 8);
+  switch (kind) {
+    case 'warn': return { adds: true, count: nextWarn, action: `Warn #${nextWarn} → ${LADDER[nextWarn]}` };
+    case 'provocation': return ledToWipe
+      ? { adds: false, count: rec.warns, action: 'Enmity host blacklist (provoked a wipe)' }
+      : { adds: true, count: nextWarn, action: `Warn #${nextWarn} → ${LADDER[nextWarn]}` };
+    case 'wipe': {
+      const w = rec.wipes + 1;
+      return w === 1 ? { adds: true, count: nextWarn, action: `Wipe #1 → warning role + warn #${nextWarn} (${LADDER[nextWarn]})` }
+        : { adds: false, count: rec.warns, action: `Wipe #${w} → ${WIPE_STEP(w)}` };
+    }
+    case 'hoster_strike': case 'sentinel_strike': {
+      const s = Math.min((kind === 'hoster_strike' ? rec.hoster : rec.sentinel) + 1, 3);
+      return { adds: false, count: rec.warns, action: `Strike ${s} → ${STRIKE_STEP(s)}` };
+    }
+    case 'instant_ban': return { adds: false, count: rec.warns, action: 'Permanent ban · delete content · report at dis.gd/report' };
+    default: return { adds: false, count: rec.warns, action: '' };
+  }
+}
+
+const caseBadge = (c) => badge(CASE_KINDS[c.kind]?.label || c.kind, c.status === 'overturned' ? '' : CASE_KINDS[c.kind]?.tone || '');
+const proofLink = (u) => (u ? `<a class="linkish" href="${esc(u)}" target="_blank" rel="noopener noreferrer">proof ↗</a>` : '<span class="muted">—</span>');
+
+async function vCases(el) {
+  const myLvl = lvl(state.me.rank);
+  const kinds = Object.entries(CASE_KINDS).filter(([, k]) => myLvl >= k.min);
+  el.innerHTML = `<div class="cases">
+    <div class="frame card"><span class="ribbon">Log a case</span>
+      <form class="case-form" id="cform" autocomplete="off">
+        <label class="field">Member Discord ID<input class="input" name="member_id" inputmode="numeric" placeholder="e.g. 123456789012345678" required></label>
+        <label class="field">Name (optional)<input class="input" name="member_name" maxlength="64" placeholder="As shown in Discord"></label>
+        <label class="field">Type<select class="input" name="kind">${kinds.map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
+        <label class="field case-wide">Reason<input class="input" name="reason" list="creasons" maxlength="300" placeholder="Pick or type the rule broken" required><datalist id="creasons"></datalist></label>
+        <label class="field case-wide">Proof link<input class="input" name="proof" type="url" maxlength="500" placeholder="https://discord.com/channels/… or screenshot link"></label>
+        <label class="case-check" id="cwipe" hidden><input type="checkbox" name="led"> The provocation led to a wipe</label>
+        <div class="case-plan case-wide" id="cplan"></div>
+        <div class="case-actions case-wide"><button class="btn primary" type="submit">Log case</button>
+          <span class="muted">Apply the punishment in Discord yourself — the panel records it.</span></div>
+      </form>
+      ${myLvl < 2 ? '<p class="count-line">Trial / helper: you can log warns and notes. Wipes, strikes and bans are logged by a Moderator+.</p>' : ''}
+    </div>
+    <div class="frame card"><span class="ribbon">Member record</span><div class="parch" id="crec"><div class="empty">${SIGIL}Type a member's Discord ID to see their warns, wipes and strikes.</div></div></div>
+    <div class="frame card cases-recent"><span class="ribbon">Recent cases</span><div class="parch" id="crecent">${loadingBox()}</div></div>
+  </div>`;
+
+  const f = $('#cform');
+  let rec = memberRecord([]), recCases = [], recFor = '';
+  const val = (n) => f.elements[n].value.trim();
+
+  const drawPlan = () => {
+    const kind = val('kind');
+    $('#cwipe').hidden = kind !== 'provocation';
+    f.elements.proof.required = kind !== 'note';
+    $('#creasons').innerHTML = (REASONS[kind] || []).map((r) => `<option value="${esc(r)}">`).join('');
+    const id = val('member_id');
+    if (!/^\d{15,21}$/.test(id)) { $('#cplan').innerHTML = '<span class="muted">Enter the member ID to see what the handbook says to apply.</span>'; return; }
+    if (recFor !== id) { $('#cplan').innerHTML = '<span class="muted">Reading their record…</span>'; return; }
+    const p = casePlan(kind, rec, f.elements.led.checked);
+    const recent = recCases.find((c) => c.status === 'active' && c.mod_id !== state.me.id && Date.now() - new Date(c.created_at) < 15 * 60e3);
+    $('#cplan').innerHTML = `${p.action ? `<div class="plan-main">⟶ ${esc(p.action)}</div>` : '<div class="plan-main">Note only — no punishment.</div>'}
+      ${['warn', 'provocation', 'wipe'].includes(kind) && rec.warns ? `<div class="muted">Currently ${rec.warns} active warn${rec.warns > 1 ? 's' : ''}${rec.resetAt ? ` · resets ${esc(fmt(rec.resetAt))} if clean` : ''}.</div>` : ''}
+      ${SERIOUS.test(val('reason')) ? '<div class="plan-warn">Serious case — log the warn, then bring it to Admin+ (they decide if it needs more).</div>' : ''}
+      ${kind === 'instant_ban' ? '<div class="plan-warn">Ban first, then ping Admin+ with the user ID and report it. Never download or re-share illegal content — link only.</div>' : ''}
+      ${p.count >= 8 && p.adds ? '<div class="plan-warn">8th warn: you apply the ban yourself — no approval needed. It can be appealed.</div>' : ''}
+      ${recent ? `<div class="plan-warn">${esc(recent.mod_name || 'Someone')} already logged a case for this member ${esc(ago(recent.created_at))} — one case, one owner. Check it isn't the same incident.</div>` : ''}`;
+  };
+
+  const drawRecord = () => {
+    const box = $('#crec');
+    if (!recFor) return;
+    const r = rec;
+    box.innerHTML = `<div class="rec-head"><div><div class="rec-name">${esc(recCases.find((c) => c.member_name)?.member_name || 'Member')}</div>
+        <div class="muted mono">${esc(recFor)}</div></div>${r.banned ? badge('Banned', 'bad') : ''}</div>
+      <div class="rec-stats">
+        <div><b>${r.warns}</b><span>active warns</span><small>${r.warns ? (r.resetAt ? 'reset ' + esc(fmt(r.resetAt)) : '') : 'clean'}</small></div>
+        <div><b>${esc(LADDER[Math.min(r.warns + 1, 8)])}</b><span>next warn</span></div>
+        <div><b>${r.wipes}</b><span>wipes</span><small>next: ${esc(WIPE_STEP(r.wipes + 1))}</small></div>
+        <div><b>${r.hoster}/${r.sentinel}</b><span>hoster / sentinel strikes</span></div>
+      </div>
+      ${recCases.length ? `<ul class="feed rec-hist">${recCases.map((c) => `<li class="${c.status === 'overturned' ? 'overturned' : ''}">
+        <span>${caseBadge(c)}</span><span class="rec-txt"><b>${esc(c.reason)}</b>${c.action ? ` · ${esc(c.action)}` : ''}
+          <br><span class="muted">by ${esc(c.mod_name || '?')} · ${proofLink(c.proof)}${c.status === 'overturned' ? ` · <em>overturned by ${esc(c.overturned_by || '?')}: ${esc(c.overturn_reason || '')}</em>` : ''}</span></span>
+        <time title="${esc(fmt(c.created_at))}">${esc(ago(c.created_at))}${c.status === 'active' && myLvl >= 3 ? `<br><button class="btn small danger" data-over="${c.id}">Overturn</button>` : ''}</time></li>`).join('')}</ul>`
+        : `<div class="empty">No cases for this member yet.</div>`}`;
+  };
+
+  const lookup = async (id) => {
+    if (!/^\d{15,21}$/.test(id)) { recFor = ''; drawPlan(); return; }
+    if (id === recFor) { drawPlan(); return; }
+    recFor = ''; drawPlan();
+    try {
+      const list = await api.cases({ memberId: id, limit: 200 });
+      if (val('member_id') !== id) return;              // typed something else meanwhile
+      recCases = list; rec = memberRecord(list); recFor = id;
+      if (!val('member_name')) { const nm = list.find((c) => c.member_name)?.member_name; if (nm) f.elements.member_name.value = nm; }
+      drawRecord(); drawPlan();
+    } catch (e) { $('#crec').innerHTML = emptyBox('Could not read the record: ' + e.message); }
+  };
+  const lookupSoon = debounce(() => lookup(val('member_id')), 350);
+
+  f.addEventListener('input', (e) => { if (e.target.name === 'member_id') { e.target.value = e.target.value.replace(/\D/g, ''); lookupSoon(); } drawPlan(); });
+  f.addEventListener('change', drawPlan);
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = val('member_id');
+    if (!/^\d{15,21}$/.test(id)) { toast('The member ID must be the numeric Discord ID (15–21 digits).', 'bad'); return; }
+    if (recFor !== id) await lookup(id);
+    const kind = val('kind');
+    const p = casePlan(kind, rec, f.elements.led.checked);
+    const btn = $('button[type=submit]', f); btn.disabled = true;
+    try {
+      const row = await api.addCase({ member_id: id, member_name: val('member_name') || null, kind, adds_warn: p.adds,
+        reason: val('reason'), action: p.action || null, proof: val('proof') || null, warn_count: p.count });
+      toast(`Case #${row.id} logged${p.action ? ' — apply in Discord: ' + p.action : ''}`, 'good');
+      f.elements.reason.value = ''; f.elements.proof.value = ''; f.elements.led.checked = false;
+      recFor = ''; await lookup(id); await loadRecent();
+    } catch (err) { toast('Not logged: ' + err.message, 'bad'); }
+    finally { btn.disabled = false; }
+  });
+
+  el.querySelector('.cases').addEventListener('click', async (e) => {
+    const m = e.target.closest('[data-member]');
+    if (m) { f.elements.member_id.value = m.dataset.member; lookup(m.dataset.member); f.elements.member_id.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    const o = e.target.closest('[data-over]');
+    if (o) {
+      const { body, close } = openModal(`<span class="ribbon">Overturn case #${esc(o.dataset.over)}</span>
+        <p class="muted">The case stays in the history, marked overturned, and stops counting. Use it for accepted appeals or mistakes.</p>
+        <form id="oform" style="display:grid;gap:10px"><input class="input" name="why" maxlength="300" placeholder="Why? (e.g. appeal accepted — proof was cropped)" required>
+        <div><button class="btn danger" type="submit">Overturn</button></div></form>`);
+      $('#oform', body).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try { await api.overturnCase(+o.dataset.over, ev.target.elements.why.value.trim()); toast('Case overturned.', 'good'); close(); const id = recFor; recFor = ''; await lookup(id); await loadRecent(); }
+        catch (err) { toast(err.message, 'bad'); }
+      });
+    }
+  });
+
+  const loadRecent = async () => {
+    const list = await api.cases({ limit: 60 });
+    $('#crecent').innerHTML = list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Member</th><th>Type</th><th>Reason</th><th>Action</th><th>By</th><th>Proof</th></tr></thead><tbody>
+      ${list.map((c) => `<tr class="${c.status === 'overturned' ? 'overturned' : ''}"><td class="when">${esc(ago(c.created_at))}</td>
+        <td><button class="linkish" data-member="${esc(c.member_id)}">${esc(c.member_name || c.member_id)}</button></td>
+        <td>${caseBadge(c)}</td><td>${esc(c.reason)}</td><td>${esc(c.action || '—')}${c.status === 'overturned' ? ' <em>(overturned)</em>' : ''}</td>
+        <td>${esc(c.mod_name || '?')}</td><td>${proofLink(c.proof)}</td></tr>`).join('')}</tbody></table></div>`
+      : emptyBox('No cases logged yet.');
+  };
+  drawPlan();
+  await loadRecent();
+  return async () => { await loadRecent(); };
 }
 
 // ════════════════ Guidelines: ECHO.EXE, the archive oracle ════════════════

@@ -1,0 +1,4 @@
+node_modules/
+.env
+*.log
+supabase/guidelines.sql

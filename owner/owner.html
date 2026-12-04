@@ -90,7 +90,7 @@ function modal(html) {
 async function load() {
   try {
     const d = await call('/api/staff'); staff = d.staff;
-    $('#demo').innerHTML = d.demo ? '<div class="demo-banner">Preview mode: owner/.env not found — nothing is saved and keys generated here do not work on the real panel.</div>' : '';
+    $('#demo').innerHTML = d.demo ? '<div class="demo-banner">Preview mode: owner/.env is missing, empty or still has no service key — nothing is saved and keys generated here do not work on the real panel.</div>' : '';
     if (!staff.length) { $('#list').innerHTML = '<div class="empty">No staff yet. Add someone below.</div>'; return; }
     $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Member</th><th>Rank</th><th>Discord ID</th><th>Login key</th><th></th></tr></thead><tbody>
       ${staff.map((m, i) => `<tr class="staff-row"><td>${ava(m.avatar_url, m.username)}<b>${esc(m.username)}</b></td><td>${esc(RANK[m.rank] || m.rank)}</td>

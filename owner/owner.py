@@ -21,7 +21,7 @@ def load_env():
     env = {}
     f = HERE / ".env"
     if f.exists():
-        for line in f.read_text(encoding="utf-8").splitlines():
+        for line in f.read_text(encoding="utf-8-sig").splitlines():  # -sig: Notepad may add a BOM
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -32,6 +32,8 @@ def load_env():
 ENV = load_env()
 URL = ENV.get("SUPABASE_URL", "").rstrip("/")
 KEY = ENV.get("SUPABASE_SERVICE_ROLE_KEY", "")
+if not (KEY.startswith("eyJ") or KEY.startswith("sb_secret_")):
+    KEY = ""  # empty or still the placeholder text
 PORT = int(ENV.get("OWNER_PORT", "8787"))
 DEMO = not (URL and KEY)
 RANKS = ("helper", "mod", "admin")

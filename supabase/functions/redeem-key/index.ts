@@ -9,13 +9,10 @@
 // Deploy:  supabase functions deploy redeem-key --no-verify-jwt
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-const CORS = {
-  'Access-Control-Allow-Origin': Deno.env.get('PANEL_ORIGIN') ?? '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+// Sites allowed to log in: the public panel + local testing. Override with the
+// PANEL_ORIGIN secret (comma-separated list) if the site address changes.
+const ORIGINS = (Deno.env.get('PANEL_ORIGIN') ?? 'https://exepanel.vercel.app,http://localhost:5522,http://127.0.0.1:5522')
+  .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
 
 async function sha256(text: string) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -23,7 +20,18 @@ async function sha256(text: string) {
 }
 
 Deno.serve(async (req) => {
+  const origin = req.headers.get('origin');
+  const allowed = !origin || ORIGINS.includes(origin);
+  const CORS = {
+    'Access-Control-Allow-Origin': origin && allowed ? origin : ORIGINS[0],
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (!allowed) return json({ error: 'This site is not allowed to log in.' }, 403);
   if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
 
   const { key } = await req.json().catch(() => ({ key: null }));

@@ -365,6 +365,41 @@ main { min-width: 0; padding-top: 16px; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 
 /* ─── Responsive ─── */
+[hidden] { display: none !important; }
+
+/* ─── Cases ─── */
+.cases { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.cases-recent { grid-column: 1 / -1; }
+.case-form { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .9fr); gap: 10px; align-items: end; }
+.case-wide { grid-column: 1 / -1; }
+.case-check { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; font-size: 15px; color: var(--warn); }
+.case-check input { width: 17px; height: 17px; accent-color: var(--lime); }
+.case-plan { border: 1px dashed var(--olive-line); background: rgba(0, 0, 0, .28); padding: 8px 12px; min-height: 40px; font-size: 15px; display: grid; gap: 4px; }
+.plan-main { font-family: var(--f-head); font-size: 16px; color: var(--lime); letter-spacing: .02em; }
+.plan-warn { color: var(--warn); font-size: 14.5px; border-left: 2px solid var(--warn); padding-left: 8px; }
+.case-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.mono { font-family: var(--f-mono); font-size: 13px; }
+.muted { color: var(--dim); }
+.rec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.rec-name { font-size: 19px; font-weight: 700; }
+.rec-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.rec-stats > div { border: 1px solid var(--line); background: var(--row); padding: 7px 9px; display: grid; gap: 1px; align-content: start; }
+.rec-stats b { font-size: 19px; color: var(--text); line-height: 1.15; }
+.rec-stats span { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.rec-stats small { font-size: 12.5px; color: var(--dim); font-style: italic; }
+.rec-hist { max-height: 420px; overflow-y: auto; }
+.rec-hist li { align-items: flex-start; }
+.rec-txt { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.rec-hist time { text-align: right; }
+.overturned { opacity: .55; }
+.overturned .badge { text-decoration: line-through; }
+@media (max-width: 1300px) { .cases { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .case-form { grid-template-columns: minmax(0, 1fr); }
+  .rec-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rec-hist li { flex-wrap: wrap; }
+}
+
 /* ─── Guidelines · ECHO.EXE help desk ─── */
 .guide { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 .echo-card { display: flex; flex-direction: column; min-height: 0; min-width: 0; }

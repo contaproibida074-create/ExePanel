@@ -6,6 +6,7 @@ wordmark and text menu on the left with a live log, figure "slots" in the middle
 | Section | Needs the bot? | What it shows |
 |---|---|---|
 | **Overview** | partly | staff, online now, logins (always) · joins/leaves/members/chart (bot) |
+| **Cases** | no | case log with proof + warn counter (Handbook 2.0 ladder, 30-day reset, wipes, Hoster/Sentinel strikes); admins can overturn, nothing is deleted |
 | **Staff Logins** | no | every login, logoff and session of each staff member |
 | **Staff** | no | who has access, rank, avatar, last seen (read-only; the owner manages it) |
 | **Guidelines** | no | the staff handbook + ECHO.EXE, a scripted help-desk bot that answers only from it (no AI model; data in `guideline_entries`, staff-only) |
@@ -52,7 +53,7 @@ While `BOT_ENABLED` is `false` in `web/config.js` (current setting) the bot-depe
 
 ### 1. Supabase
 1. Create a project at supabase.com.
-2. In the **SQL Editor**, paste and run `supabase/schema.sql`, then `supabase/guidelines.sql` (the handbook for the Guidelines section; re-run it after editing the text).
+2. In the **SQL Editor**, paste and run `supabase/schema.sql`, then `supabase/cases.sql` (case log) and `supabase/guidelines.sql` (the handbook for the Guidelines section; re-run it after editing the text).
 3. Deploy the Edge Function (Supabase CLI):
    ```bash
    supabase login
