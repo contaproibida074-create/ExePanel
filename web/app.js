@@ -217,6 +217,14 @@ const loadingBox = (msg = 'Descending into the Depths…') => `<div class="loadi
 const lockedBox = (what) => `<div class="frame card locked-card"><span class="ribbon">Sealed · ${esc(what)}</span>
   <div class="empty">${SIGIL}<b>This chamber is sealed for now.</b><br>${esc(what)} reads data from the Discord bot, which is not running yet.
   It opens automatically once the owner turns the bot on.</div></div>`;
+function labelTables(root) {
+  root.querySelectorAll('table.tbl').forEach((t) => {
+    const heads = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    t.querySelectorAll('tbody tr').forEach((tr) => [...tr.children].forEach((td, i) => {
+      if (heads[i] && td.dataset.label !== heads[i]) td.dataset.label = heads[i];
+    }));
+  });
+}
 const isNewAccount =(iso) => iso && Date.now() - new Date(iso) < 7 * 864e5;
 const canAssign = (r) => r && r.assignable && !r.managed && r.bot_can_manage !== false && lvl(state.me.rank) >= lvl(r.min_rank);
 
@@ -778,6 +786,9 @@ function renderShell() {
     </main>
     <aside class="rail" id="rail" aria-label="Staff"></aside></div>`;
   $$('.nav button').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+  // tables turn into stacked cards on phones: each cell gets its column name
+  const view = $('#view');
+  new MutationObserver(() => labelTables(view)).observe(view, { childList: true, subtree: true });
   $$('[data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
   $('#gsearch')?.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;

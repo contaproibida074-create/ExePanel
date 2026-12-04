@@ -367,7 +367,8 @@ main { min-width: 0; padding-top: 16px; }
 /* ─── Responsive ─── */
 /* ─── Guidelines · ECHO.EXE help desk ─── */
 .guide { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
-.echo-card { display: flex; flex-direction: column; min-height: 0; }
+.echo-card { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.echo-index { min-width: 0; }
 .echo-head { display: flex; align-items: center; gap: 12px; padding: 4px 2px 12px; border-bottom: 1px solid var(--line); }
 .echo-head .echo-sigil { width: 52px; height: 52px; }
 .echo-sigil { color: var(--lime); filter: drop-shadow(0 0 6px rgba(196, 212, 110, .45)); flex: none; }
@@ -412,25 +413,85 @@ main { min-width: 0; padding-top: 16px; }
 .echo-link { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font-family: var(--f-body); font-size: 15px; padding: 3px 6px; cursor: pointer; border-left: 1px solid var(--line); }
 .echo-link:hover, .echo-link:focus-visible { background: var(--row); border-left-color: var(--lime); outline: none; }
 @media (prefers-reduced-motion: reduce) { .echo-pupil, .echo-status i, .echo-dots i, .echo-msg { animation: none; } }
-@media (max-width: 1100px) { .guide { grid-template-columns: 1fr; } .echo-index .parch { max-height: 320px; } }
+@media (max-width: 1100px) { .guide { grid-template-columns: minmax(0, 1fr); } .echo-index .parch { max-height: 320px; } }
 
 @media (max-width: 1500px) { .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1200px) {
-  .shell { grid-template-columns: 300px minmax(0, 1fr); padding-left: 30px; }
+  .shell { grid-template-columns: 270px minmax(0, 1fr); padding-left: 26px; gap: 20px; }
+  .nav button { font-size: 20px; }
   .rail { display: none; }
   .wordmark { font-size: 52px; }
   .grid2 { grid-template-columns: minmax(0, 1fr); }
   #toasts { right: 18px; }
 }
 @media (max-width: 860px) {
-  .shell { grid-template-columns: minmax(0, 1fr); padding: 18px 14px; gap: 14px; }
+  .shell { grid-template-columns: minmax(0, 1fr); padding: 18px 14px; gap: 14px; align-content: start; }
   .left { position: static; height: auto; min-height: 0; gap: 12px; }
   .left .wordmark { font-size: 42px; text-align: center; }
-  .nav { flex-direction: row; overflow-x: auto; padding: 0 0 4px; }
-  .nav button { width: auto; flex: none; font-size: 18px; }
+  /* menu: wrapped chips — every section visible, no hidden sideways scroll */
+  .nav { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 0; }
+  .nav button { width: auto; flex: none; font-size: 16px; padding: 3px 11px; border-color: var(--line); background: rgba(0, 0, 0, .3); }
+  .nav button.on { border-color: var(--olive-line); background: var(--olive); }
   .nav button::before { display: none; }
   .loglist { display: none; }
-  .slots { grid-template-columns: minmax(0, 1fr); }
+  .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .oath-form, .add-guard { grid-template-columns: minmax(0, 1fr); }
   .topbar .search { margin-left: 0; flex: 1 1 100%; width: auto; order: 3; }
+  .guard-acts { grid-auto-flow: column; }
+}
+/* phones */
+@media (max-width: 640px) {
+  .shell { padding: 14px 10px; gap: 12px; }
+  .left .wordmark { font-size: 36px; }
+  /* the quick tabs repeat the menu: keep only the status + who is logged in */
+  .topbar #vtab, .topbar .tab[data-tab] { display: none; }
+  .topbar { margin-bottom: 12px; padding: 0; gap: 8px; }
+  .topbar .tab.sealed { font-size: 12.5px; }
+  .me { gap: 8px; }
+  .view-title { font-size: 23px; }
+  .view-title small { display: block; margin: 2px 0 0; font-size: 14px; }
+  /* overview slots: compact 2×2 */
+  .slot { grid-template-columns: minmax(0, 1fr); gap: 2px; min-height: 0; padding: 8px 10px; }
+  .slot-side { display: flex; align-items: center; gap: 8px; }
+  .slot-portrait { height: 52px; font-size: 32px; justify-content: start; padding-left: 2px; background: none; }
+  .slot-portrait.long { font-size: 24px; }
+  .slot.locked .slot-portrait { font-size: 24px; }
+  .slot-body { padding-top: 0; }
+  .slot-name { font-size: 15.5px; margin-bottom: 2px; }
+  .slot-line { font-size: 13.5px; white-space: normal; }
+  .slot-place { font-size: 13px; }
+  .slot-foot { display: none; }
+  /* tables become stacked cards (cells are labelled by app.js) */
+  .tbl-wrap { overflow: visible; }
+  .tbl thead { display: none; }
+  .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; width: 100%; }
+  .tbl tr { border: 1px solid var(--line); background: var(--row); margin-bottom: 8px; padding: 5px 10px; }
+  .tbl td { border: 0; padding: 3px 0; display: flex; gap: 12px; justify-content: space-between; align-items: center; text-align: right; }
+  .tbl td::before { content: attr(data-label); flex: none; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); text-align: left; }
+  .tbl td:not([data-label])::before { display: none; }
+  .tbl .when { white-space: normal; }
+  .tbl tbody tr:hover td { background: none; }
+  .feed li { flex-wrap: wrap; font-size: 14.5px; }
+  .feed time { flex-basis: 100%; margin-left: 0; text-align: right; }
+  .card, .frame { padding-left: 10px; padding-right: 10px; }
+  /* ECHO help desk */
+  .echo-head .echo-sigil { width: 40px; height: 40px; }
+  .echo-name { font-size: 19px; }
+  .echo-status { font-size: 10.5px; }
+  .echo-log { height: 52vh; padding: 10px 0 4px; }
+  .echo-ava { width: 28px; height: 28px; } .echo-ava .echo-sigil { width: 22px; height: 22px; }
+  .echo-msg { gap: 7px; }
+  .echo-bubble { font-size: 15px; padding: 8px 10px; }
+  .echo-sugg { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .echo-sugg .echo-chip { flex: none; white-space: nowrap; }
+  .echo-form .btn { padding: 6px 12px; }
+  #toasts { right: 10px; left: 10px; width: auto; bottom: 10px; }
+  .modal .m-body > :not(.ribbon) { margin-left: 10px; margin-right: 10px; }
+  .keybox { font-size: 16px; letter-spacing: .02em; }
+}
+/* login on narrow phones: the whole key must fit in the field */
+@media (max-width: 440px) {
+  .keyslot .slot-inner { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 0; }
+  .keyslot .slot-inner > :first-child { display: none; }
+  .keyslot .input { font-size: 14.5px; letter-spacing: .03em; padding: 9px 4px; }
 }
